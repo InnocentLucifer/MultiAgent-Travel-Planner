@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from typing import Optional
 from pipeline import run_pipeline
+from formatter_agent import format_trip, generate_attraction_descriptions
 import uvicorn
 
 app = FastAPI(title="Travel Planner API", version="1.0.0")
@@ -73,7 +74,22 @@ async def create_travel_plan(request: PlanRequest):
         
         # Run the pipeline
         result = run_pipeline(trip_config, verbose=False)
-        
+
+        # Generate LLM descriptions for attractions and inject into itinerary
+        try:
+            descriptions = generate_attraction_descriptions(result, verbose=False)
+            # Attach descriptions into itinerary items
+            itinerary = result.get("itinerary", {}) or {}
+            for day in itinerary.get("days", []):
+                for block in ["morning", "afternoon", "evening"]:
+                    items = day.get(block, []) or []
+                    for it in items:
+                        if isinstance(it, dict) and it.get("name"):
+                            it["description"] = descriptions.get(it.get("name"), it.get("description"))
+        except Exception:
+            # If description generation fails, continue without descriptions
+            pass
+
         return result
         
     except Exception as e:
@@ -98,12 +114,62 @@ async def create_travel_plan_verbose(request: PlanRequest):
         
         # Run the pipeline with verbose output
         result = run_pipeline(trip_config, verbose=True)
-        
+
+        # Generate LLM descriptions for attractions and inject into itinerary
+        try:
+            descriptions_verbose = generate_attraction_descriptions(result, verbose=True)
+            descriptions = descriptions_verbose.get("descriptions") if isinstance(descriptions_verbose, dict) else descriptions_verbose
+            itinerary = result.get("itinerary", {}) or {}
+            for day in itinerary.get("days", []):
+                for block in ["morning", "afternoon", "evening"]:
+                    items = day.get(block, []) or []
+                    for it in items:
+                        if isinstance(it, dict) and it.get("name"):
+                            it["description"] = descriptions.get(it.get("name"), it.get("description"))
+            # Optionally attach the verbose formatter trace into result for debugging
+            if isinstance(descriptions_verbose, dict):
+                result.setdefault("formatter_descriptions", {})
+                result["formatter_descriptions"] = descriptions_verbose
+        except Exception:
+            pass
+
         return result
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generating plan: {str(e)}")
 
+
+@app.post("/api/plan/text", response_model=dict)
+async def create_travel_plan_text(request: PlanRequest):
+    try:
+        trip_config = {
+            "origin_city": request.origin_city,
+            "destination_city": request.destination_city,
+            "check_in_date": request.departure_date,
+            "check_out_date": request.return_date,
+            "num_people": request.num_people,
+            "total_budget": request.budget,
+        }
+        # Run pipeline (non-verbose by default)
+        result = run_pipeline(trip_config, verbose=False)
+        # Generate descriptions and inject (so formatter has full context)
+        try:
+            descriptions = generate_attraction_descriptions(result, verbose=False)
+            itinerary = result.get("itinerary", {}) or {}
+            for day in itinerary.get("days", []):
+                for block in ["morning", "afternoon", "evening"]:
+                    items = day.get(block, []) or []
+                    for it in items:
+                        if isinstance(it, dict) and it.get("name"):
+                            it["description"] = descriptions.get(it.get("name"), it.get("description"))
+        except Exception:
+            pass
+
+        # Format to natural language (full-text summary)
+        text = format_trip(result)
+        return {"text": text}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error generating formatted plan: {str(e)}")
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)

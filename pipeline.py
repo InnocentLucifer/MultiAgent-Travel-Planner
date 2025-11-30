@@ -4,6 +4,7 @@ import json
 from planner_agent import generate_plan
 from hotel_agent import recommend_hotels
 from flight_agent import recommend_flights
+from formatter_agent import format_trip, generate_attraction_descriptions
 
 def run_pipeline(trip_config: dict, verbose: bool = False) -> dict:
     """
@@ -22,7 +23,7 @@ def run_pipeline(trip_config: dict, verbose: bool = False) -> dict:
     # Step 1: Planner Agent
     if verbose:
         print("\n" + "="*60)
-        print("🤖 [步骤 1/3] 调用 Planner Agent - 生成行程规划")
+        print("🤖 [步骤 1/4] 调用 Planner Agent - 生成行程规划")
         print("="*60)
         print("正在搜索景点并规划行程...")
     
@@ -59,7 +60,7 @@ def run_pipeline(trip_config: dict, verbose: bool = False) -> dict:
     # Step 2: Hotel Agent
     if verbose:
         print("\n" + "="*60)
-        print("🏨 [步骤 2/3] 调用 Hotel Agent - 推荐酒店")
+        print("🏨 [步骤 2/4] 调用 Hotel Agent - 推荐酒店")
         print("="*60)
         print("正在搜索酒店并计算最佳位置...")
     
@@ -94,7 +95,7 @@ def run_pipeline(trip_config: dict, verbose: bool = False) -> dict:
     # Step 3: Flight Agent
     if verbose:
         print("\n" + "="*60)
-        print("✈️  [步骤 3/3] 调用 Flight Agent - 推荐航班")
+        print("✈️  [步骤 3/4] 调用 Flight Agent - 推荐航班")
         print("="*60)
         print("正在搜索往返航班...")
     
@@ -124,12 +125,62 @@ def run_pipeline(trip_config: dict, verbose: bool = False) -> dict:
             print(f"✅ Flight Agent 完成！")
     else:
         flights = flight_result
+        
 
+    # Step 4: Formatter Agent (generate descriptions and human-readable summary)
+    if verbose:
+        print("\n" + "="*60)
+        print("📝 [步骤 4/4] 调用 Formatter Agent - 生成自然语言摘要与景点描述")
+        print("="*60)
+        print("正在为景点生成简短描述并输出用户可读摘要...")
+
+    # Generate LLM descriptions for attractions and inject into itinerary
+    try:
+        descriptions_verbose = generate_attraction_descriptions({
+            "trip_config": trip_config,
+            "itinerary": itinerary,
+            "hotels": hotels,
+            "flights": flights,
+        }, verbose=verbose)
+
+        if verbose and isinstance(descriptions_verbose, dict) and "descriptions" in descriptions_verbose:
+            descriptions = descriptions_verbose.get("descriptions", {})
+        elif not verbose:
+            descriptions = descriptions_verbose
+        else:
+            descriptions = {}
+
+        for day in itinerary.get("days", []):
+            for block in ["morning", "afternoon", "evening"]:
+                for it in day.get(block, []) or []:
+                    if isinstance(it, dict) and it.get("name"):
+                        it["description"] = descriptions.get(it.get("name"), it.get("description"))
+
+        # Generate full human-readable summary
+        summary_text = format_trip({
+            "trip_config": trip_config,
+            "itinerary": itinerary,
+            "hotels": hotels,
+            "flights": flights,
+        }, verbose=verbose)
+
+        if verbose:
+            execution_log.append({
+                "agent": "formatter_agent",
+                "status": "completed",
+                "execution_steps": descriptions_verbose.get("execution_steps") if isinstance(descriptions_verbose, dict) else [],
+            })
+            print("✅ Formatter Agent 完成！生成了用户可读摘要和景点描述")
+    except Exception as e:
+        summary_text = None
+        if verbose:
+            print(f"⚠️ Formatter Agent 失败: {e}")
     final = {
         "trip_config": trip_config,
         "itinerary": itinerary,
         "hotels": hotels,
         "flights": flights,
+        "summary_text": summary_text,
     }
     
     if verbose:

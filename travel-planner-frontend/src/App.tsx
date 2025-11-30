@@ -34,6 +34,7 @@ interface PlanResult {
 
 const App: React.FC = () => {
   const [result, setResult] = useState<PlanResult | null>(null);
+  const [formattedText, setFormattedText] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [form] = Form.useForm();
 
@@ -79,6 +80,24 @@ const App: React.FC = () => {
       const resultData = await response.json();
       setResult(resultData);
       message.success("Travel plan generated successfully!");
+        // Fetch human-readable summary from the formatter endpoint
+        try {
+          const textResp = await fetch(`${API_BASE_URL}/api/plan/text`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(requestData),
+          });
+          if (textResp.ok) {
+            const textData = await textResp.json();
+            setFormattedText(textData.text || null);
+          } else {
+            console.warn("Formatter endpoint returned an error", textResp.status);
+            setFormattedText(null);
+          }
+        } catch (err) {
+          console.error("Error fetching formatted text:", err);
+          setFormattedText(null);
+        }
     } catch (error: any) {
       console.error("Error generating plan:", error);
       message.error(error.message || "Failed to generate travel plan");
@@ -479,6 +498,16 @@ const App: React.FC = () => {
     ];
 
     return <Tabs items={tabItems} />;
+    const renderFormattedSummary = () => {
+      if (!formattedText) return null;
+      return (
+        <Card title={<Title level={4} style={{ margin: 0 }}>Trip Summary</Title>} style={{ marginBottom: 24 }}>
+          <Paragraph style={{ whiteSpace: "pre-wrap" }}>{formattedText}</Paragraph>
+        </Card>
+      );
+    };
+    {/* Formatted summary (if available) */}
+    <div style={{ maxWidth: 1200, margin: "20px auto" }}>{renderFormattedSummary()}</div>
   };
 
   return (
